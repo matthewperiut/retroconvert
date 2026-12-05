@@ -10,8 +10,10 @@
 #     checksums for both the jar and the marker pom),
 #   * the GitHub release (the plugin jar is attached alongside the mod jars),
 #   * NOT Modrinth - Modrinth only ever receives the mod jars.
-# The plugin publish is skipped when its version is already in the pages repo, so
-# mod-only releases just re-attach the current plugin jar and touch nothing on pages.
+# The plugin publish is skipped when pages already holds a byte-identical jar for its
+# version (the jar is built reproducibly), so mod-only releases just re-attach the current
+# plugin jar and touch nothing on pages; a changed plugin under the same version is
+# republished over the old one.
 #
 # Required configuration:
 #   * secret   PAGES_TOKEN    - a PAT with write access to matthewperiut/matthewperiut.github.io
@@ -118,14 +120,20 @@ jobs:
       # The plugin build already knows how to publish into a file-based maven repo
       # (publishing.repositories.site, driven by -Pretroconvert.publishDir): point it at
       # pages/repository and Gradle writes the jar, the plugin marker pom, the poms/module
-      # metadata, maven-metadata.xml and all checksums itself. Guarded so an
-      # already-published plugin version produces no pages diff.
+      # metadata, maven-metadata.xml and all checksums itself. The plugin jar is built
+      # reproducibly, so a byte-identical jar already on pages means this exact code is
+      # published and there is nothing to do; a different jar under the same version (the
+      # plugin was changed without a version bump) is republished over it.
       - name: Publish gradle plugin to pages maven repo
         run: |
           pver="${{ steps.plugin.outputs.version }}"
-          if [ -f "pages/repository/com/periut/retroconvert-gradle/${pver}/retroconvert-gradle-${pver}.jar" ]; then
-            echo "::notice::retroconvert-gradle ${pver} already in the pages maven repo; skipping plugin publish"
+          existing="pages/repository/com/periut/retroconvert-gradle/${pver}/retroconvert-gradle-${pver}.jar"
+          if [ -f "$existing" ] && cmp -s "$existing" "${{ steps.plugin.outputs.jar }}"; then
+            echo "::notice::retroconvert-gradle ${pver} on pages is already this build; skipping plugin publish"
           else
+            if [ -f "$existing" ]; then
+              echo "::warning::retroconvert-gradle ${pver} on pages differs from this build; republishing it"
+            fi
             (cd gradle-plugin && ./gradlew publishAllPublicationsToSiteRepository \
               "-Pretroconvert.publishDir=${GITHUB_WORKSPACE}/pages/repository")
           fi

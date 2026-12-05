@@ -41,6 +41,13 @@ java {
 	targetCompatibility = JavaVersion.VERSION_17
 }
 
+// Byte-identical jars from identical sources, so the publish workflow can tell whether a
+// plugin version on pages already holds this code (and republish it when it does not).
+tasks.withType(AbstractArchiveTask).configureEach {
+	preserveFileTimestamps = false
+	reproducibleFileOrder = true
+}
+
 tasks.withType(JavaCompile).configureEach {
 	it.options.encoding = 'UTF-8'
 }

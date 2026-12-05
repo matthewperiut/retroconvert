@@ -23,10 +23,24 @@ import java.io.File;
  * intermediaries on the way in.
  */
 public class RetroConvertPlugin implements Plugin<Project> {
+	/** The project's {@code retroconvert} extension, created if a parent has not already. */
+	private static RetroConvertExtension extensionFor(Project project) {
+		RetroConvertExtension existing = project.getExtensions().findByType(RetroConvertExtension.class);
+		if (existing != null) {
+			return existing;
+		}
+		return project.getExtensions().create("retroconvert", RetroConvertExtension.class, project);
+	}
+
 	@Override
 	public void apply(Project project) {
-		RetroConvertExtension ext = project.getExtensions()
-				.create("retroconvert", RetroConvertExtension.class, project);
+		RetroConvertExtension ext = extensionFor(project);
+		// Give every subproject its own extension too, bound to that subproject, so
+		// `retroconvert.localize(...)` works there without applying the plugin. Calling the
+		// root's extension from a subproject instead (`rootProject.retroconvert.localize`)
+		// resolves in the root project while the subproject is being configured, which
+		// Gradle refuses ("resolution ... was attempted without an exclusive lock").
+		project.subprojects(RetroConvertPlugin::extensionFor);
 
 		TaskProvider<BabricJarTask> babricJar = project.getTasks()
 				.register("babricJar", BabricJarTask.class, task -> {
