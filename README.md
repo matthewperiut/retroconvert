@@ -105,6 +105,26 @@ The exact same pipeline can be run against any mods folder without the game:
 ./gradlew runConverter --args="/path/to/.minecraft/mods"
 ```
 
+## Gradle plugin: using a mod from the other intermediary
+
+`com.periut.retroconvert` adds `retroconvert.localize(...)`, which converts a
+dependency to the workspace's intermediary on the way in:
+
+```groovy
+dependencies {
+	modImplementation retroconvert.localize("net.modificationstation:StationAPI:2.0.0-alpha.6.2")
+}
+```
+
+It hands the dev runtime the converted jar plus everything nested in it (mods
+and plain libraries). A babric jar localized into an ornithe workspace also gets
+the libraries babric provides and ornithe does not (Guava 33, commons-lang3);
+turn that off with `retroconvert.environmentLibraries = false`. The pom's
+transitive dependencies are not added; declare any you need normally.
+
+Applying the plugin to the root project gives every subproject its own
+`retroconvert` extension, so subprojects call `retroconvert.localize` directly.
+
 ## Regenerating the mapping
 
 `src/main/resources/retroconvert/babric-to-calamus-b1.7.3.tsv` is produced by
