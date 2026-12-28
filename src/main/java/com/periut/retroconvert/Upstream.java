@@ -29,7 +29,7 @@ import java.util.zip.ZipOutputStream;
  */
 final class Upstream {
 	/** bump when conversion output changes: installed and rejected builds are then redone */
-	static final int PIPELINE = 1;
+	static final int PIPELINE = 2;
 	/** jar entry recording which upstream build a converted jar is */
 	static final String MARKER = "retroconvert.upstream";
 
