@@ -42,9 +42,10 @@ public final class Converter {
 
 	/** a staged mods-folder mutation, applied during the final commit pass */
 	private static final class Planned {
+		/** null for a pure install */
 		final Path original;
 		final Path backupTarget;
-		/** null for archive-only (superseded by an already-installed official build) */
+		/** null for archive-only (superseded by another jar of the same mod) */
 		final Path tmpPath;
 		final Path outPath;
 		/** registry keys to roll back if this swap hard-fails */
@@ -67,6 +68,13 @@ public final class Converter {
 	private final Log log;
 	private final boolean reverse;
 	private LockReleaser lockReleaser;
+	private Verifier.Platform platform;
+	private Upstream.Fetcher fetcher = new Upstream.Fetcher() {
+		@Override
+		public byte[] get(String url, int timeoutMillis) throws IOException {
+			return Downloader.get(url, timeoutMillis, Converter.this.log);
+		}
+	};
 	private final List<Planned> planned = new ArrayList<Planned>();
 	private final java.util.Set<Path> plannedTargets = new java.util.HashSet<Path>();
 
@@ -87,7 +95,7 @@ public final class Converter {
 	/**
 	 * @param reverse convert ornithe (calamus gen2) jars back to babric instead of
 	 *     the default babric -> ornithe. The reverse direction skips the
-	 *     accessoryapi package move and the official-build replacements, both of
+	 *     accessoryapi package move and the upstream-managed mods, both of
 	 *     which are forward-only.
 	 */
 	public Converter(Path modsDir, Path configBaseDir, Log log, boolean reverse) {
@@ -96,6 +104,12 @@ public final class Converter {
 		this.backupDir = configBaseDir.resolve("originals");
 		this.log = log;
 		this.reverse = reverse;
+	}
+
+	/** test seam: where upstream builds come from and what they are verified against */
+	void setUpstreamSources(Upstream.Fetcher fetcher, Verifier.Platform platform) {
+		this.fetcher = fetcher;
+		this.platform = platform;
 	}
 
 	public void setLockReleaser(LockReleaser lockReleaser) {
@@ -134,8 +148,16 @@ public final class Converter {
 		// clear leftovers from an interrupted previous run
 		cleanStaleTemp();
 
+		java.util.Set<Path> managed = new java.util.HashSet<Path>();
+		if (!reverse) {
+			manageUpstream(jars, converter, registry, result, managed);
+		}
+
 		for (Path jar : jars) {
 			result.scanned++;
+			if (managed.contains(jar)) {
+				continue;
+			}
 			try {
 				processJar(jar, converter, registry, result);
 			} catch (Exception ex) {
@@ -164,6 +186,10 @@ public final class Converter {
 		for (Planned swap : planned) {
 			try {
 				Files.createDirectories(backupDir);
+				if (swap.original == null) {
+					Files.move(swap.tmpPath, swap.outPath);
+					continue;
+				}
 				boolean moved = quietMove(swap.original, swap.backupTarget);
 				if (!moved && lockReleaser != null && !releaseAttempted) {
 					releaseAttempted = true;
@@ -188,7 +214,7 @@ public final class Converter {
 					rollback(swap, registry, result);
 				}
 			} catch (IOException ex) {
-				log.warn("RetroConvert: could not commit swap for " + swap.original.getFileName(), ex);
+				log.warn("RetroConvert: could not commit " + swap.label, ex);
 				rollback(swap, registry, result);
 			}
 		}
@@ -201,7 +227,9 @@ public final class Converter {
 			if (swap.tmpPath != null) {
 				Files.deleteIfExists(swap.tmpPath);
 			}
-			Files.deleteIfExists(swap.backupTarget);
+			if (swap.backupTarget != null) {
+				Files.deleteIfExists(swap.backupTarget);
+			}
 		} catch (IOException ignored) {
 		}
 		for (String hash : swap.hashes) {
@@ -210,7 +238,7 @@ public final class Converter {
 		result.converted--;
 		result.failed++;
 		result.convertedNames.remove(swap.label);
-		log.warn("RetroConvert: left " + swap.original.getFileName() + " untouched (could not replace it)", null);
+		log.warn("RetroConvert: could not apply " + swap.label + "; leaving the mods folder as it was", null);
 	}
 
 	private static boolean quietMove(Path from, Path to) {
@@ -236,16 +264,6 @@ public final class Converter {
 
 		Registry.Entry known = registry.get(hash);
 		if (known != null) {
-			// Upgrade path: this jar is one of OUR earlier bytecode conversions,
-			// but the mod now has an official Ornithe build (rules can ship after
-			// a mod was already converted). Swap it for the real thing.
-			if (!reverse && Registry.STATUS_OUTPUT.equals(known.status)
-					&& findReplacement(fileName, jarBytes.length) != null) {
-				log.info("RetroConvert: " + fileName + " is an old bytecode conversion with an official Ornithe build available; upgrading");
-				if (tryReplace(jar, fileName, hash, findReplacement(fileName, jarBytes.length), registry, result)) {
-					return;
-				}
-			}
 			result.skippedKnown++;
 			if (!fileName.equals(known.file)) { // renamed by the user; keep registry readable
 				known.file = fileName;
@@ -280,16 +298,6 @@ public final class Converter {
 			return;
 		}
 
-		// Some mods changed too much between toolchains for a bytecode rewrite to
-		// be enough; for those, swap in the official Ornithe build instead. This is
-		// forward-only — there are no official babric builds to fall back to.
-		if (!reverse) {
-			Replacement replacement = findReplacement(fileName, jarBytes.length);
-			if (replacement != null && tryReplace(jar, fileName, hash, replacement, registry, result)) {
-				return;
-			}
-		}
-
 		log.info("RetroConvert: converting " + (reverse ? "ornithe mod " + fileName + " to babric intermediaries"
 				: "babric mod " + fileName + " to ornithe intermediaries"));
 		byte[] convertedBytes = converter.convert(entries);
@@ -309,126 +317,197 @@ public final class Converter {
 				new String[] { hash, outHash }, label));
 	}
 
-	// ---------- official-build replacements ----------
+	// ---------- mods converted from their newest babric release ----------
 
-	private static final class Replacement {
-		final String namePrefix;
-		final long minSize;
-		final String url;
-		final String fileName;
-
-		Replacement(String namePrefix, long minSize, String url, String fileName) {
-			this.namePrefix = namePrefix;
-			this.minSize = minSize;
-			this.url = url;
-			this.fileName = fileName;
-		}
-	}
-
-	// Name prefix and size are pre-filters only — the babric detection above is
-	// the real gate (the official gen2 StationAPI is itself >10 MiB).
-	private static final Replacement[] REPLACEMENTS = {
-			new Replacement("StationAPI-2.0.0-alpha.", 10L * 1024 * 1024,
-					"https://matthewperiut.github.io/repository/net/modificationstation/StationAPI/2.0.0-alpha.6.2+gen2/StationAPI-2.0.0-alpha.6.2+gen2.jar",
-					"StationAPI-2.0.0-alpha.6.2+gen2.jar"),
-			new Replacement("GlassConfigAPI-3.", 2_621_440L /* 2.5 MiB */,
-					"https://matthewperiut.github.io/repository/net/glasslauncher/mods/GlassConfigAPI/3.3.0+gen2/GlassConfigAPI-3.3.0+gen2.jar",
-					"GlassConfigAPI-3.3.0+gen2.jar"),
-	};
-
-	private static Replacement findReplacement(String fileName, long size) {
-		for (Replacement candidate : REPLACEMENTS) {
-			if (fileName.startsWith(candidate.namePrefix) && size > candidate.minSize) {
-				return candidate;
-			}
-		}
-		return null;
+	/** one jar in mods/ carrying the id of an upstream-managed mod */
+	private static final class Installed {
+		Path path;
+		byte[] bytes;
+		String hash;
+		/** not yet converted */
+		boolean babric;
+		/** {@link Upstream#MARKER} content, when we built it from a release */
+		String marker;
+		/** babric, or produced or downloaded by RetroConvert; anything else is the player's */
+		boolean ours;
 	}
 
 	/**
-	 * Swaps a babric jar for its official Ornithe build. Returns false if the
-	 * download failed — the caller then falls back to bytecode conversion,
-	 * which beats leaving a guaranteed-crash babric jar in place.
+	 * StationAPI, GCAPI and glass-networking: whatever babric (or earlier
+	 * RetroConvert) jar is installed is replaced by a conversion of the newest
+	 * release, on this launch and every later one.
 	 */
-	private boolean tryReplace(Path jar, String fileName, String hash, Replacement replacement,
-			Registry registry, Result result) {
+	private void manageUpstream(List<Path> jars, JarConverter converter, Registry registry, Result result,
+			java.util.Set<Path> handled) {
+		Map<Upstream.Mod, List<Installed>> found = new java.util.HashMap<Upstream.Mod, List<Installed>>();
+		for (Path jar : jars) {
+			try {
+				collectManaged(jar, registry, found);
+			} catch (Exception ex) {
+				log.warn("RetroConvert: could not inspect " + jar.getFileName(), ex);
+			}
+		}
+		if (found.isEmpty()) {
+			return;
+		}
+
+		Verifier.Platform verifyAgainst = platform;
+		Upstream upstream;
 		try {
-			long now = System.currentTimeMillis();
-			Path outPath = modsDir.resolve(replacement.fileName);
-			if (Files.exists(outPath) || plannedTargets.contains(outPath)) {
-				// official build already installed; just archive the babric jar so
-				// the loader doesn't see two mods with the same id
-				log.info("RetroConvert: " + fileName + " is superseded by the already-installed "
-						+ replacement.fileName + "; archiving it");
-				registry.put(hash, new Registry.Entry(fileName, Registry.STATUS_REPLACED, replacement.fileName, now));
-				result.converted++;
-				String label = fileName + " (superseded by installed " + replacement.fileName + ")";
-				result.convertedNames.add(label);
-				planned.add(new Planned(jar, uniqueTarget(backupDir, fileName), null, null,
-						new String[] { hash }, label));
-				return true;
+			if (verifyAgainst == null) {
+				verifyAgainst = Verifier.runtime(Converter.class.getClassLoader());
 			}
-
-			log.info("RetroConvert: " + fileName + " changed too much between toolchains; downloading the official "
-					+ replacement.fileName);
-			byte[] data = download(replacement.url);
-			String outHash = Registry.sha256(data);
-			if (registry.get(outHash) != null) {
-				// the same official build is already present under another name
-				log.info("RetroConvert: official build already installed under another name; archiving " + fileName);
-				registry.put(hash, new Registry.Entry(fileName, Registry.STATUS_REPLACED, replacement.fileName, now));
-				result.converted++;
-				String label = fileName + " (superseded by installed official build)";
-				result.convertedNames.add(label);
-				planned.add(new Planned(jar, uniqueTarget(backupDir, fileName), null, null,
-						new String[] { hash }, label));
-				return true;
-			}
-
-			Path tmpPath = modsDir.resolve(replacement.fileName + ".retroconvert.tmp");
-			Files.write(tmpPath, data);
-
-			registry.put(hash, new Registry.Entry(fileName, Registry.STATUS_REPLACED, replacement.fileName, now));
-			registry.put(outHash, new Registry.Entry(replacement.fileName, Registry.STATUS_OFFICIAL, fileName, now));
-			result.converted++;
-			String label = fileName + " -> " + replacement.fileName + " (official Ornithe build)";
-			result.convertedNames.add(label);
-			plannedTargets.add(outPath);
-			planned.add(new Planned(jar, uniqueTarget(backupDir, fileName), tmpPath, outPath,
-					new String[] { hash, outHash }, label));
-			return true;
+			upstream = new Upstream(registryPath.resolveSibling("upstream"), converter, verifyAgainst, log, fetcher);
 		} catch (IOException ex) {
-			log.warn("RetroConvert: could not fetch the official build for " + fileName
-					+ "; falling back to bytecode conversion", ex);
-			return false;
+			log.warn("RetroConvert: cannot update upstream mods", ex);
+			return;
+		}
+
+		boolean needsNetworking = false;
+		for (Upstream.Mod mod : Upstream.MODS) {
+			List<Installed> installed = found.containsKey(mod) ? found.get(mod) : new ArrayList<Installed>();
+			List<Installed> ours = new ArrayList<Installed>();
+			for (Installed jar : installed) {
+				if (jar.ours) {
+					ours.add(jar);
+				}
+			}
+			if (ours.size() < installed.size()) {
+				// the player provides this mod themselves; our copies would be duplicates
+				for (Installed jar : ours) {
+					archive(jar, registry, result, handled, "superseded by your own " + mod.artifact + " jar");
+				}
+				continue;
+			}
+			if (ours.isEmpty() && !(mod == Upstream.GLASS_NETWORKING && needsNetworking)) {
+				continue;
+			}
+
+			Installed current = null;
+			Installed local = null;
+			for (Installed jar : ours) {
+				if (jar.marker != null && current == null) {
+					current = jar;
+				} else if (jar.babric && local == null) {
+					local = jar;
+				}
+			}
+			String[] marked = current == null ? new String[0] : current.marker.split(" ");
+			Upstream.Build build;
+			try {
+				build = upstream.best(mod, marked.length == 3 ? marked[1] : null,
+						current == null ? null : current.marker, local == null ? null : local.bytes);
+			} catch (Exception ex) {
+				log.warn("RetroConvert: could not get " + mod.artifact + " (" + ex.getMessage() + ")", null);
+				continue; // babric jars still get the plain conversion below
+			}
+
+			try {
+				if (build == null) {
+					for (Installed jar : ours) {
+						if (jar != current) {
+							archive(jar, registry, result, handled, "superseded by " + current.path.getFileName());
+						}
+					}
+					handled.add(current.path);
+				} else {
+					install(mod, build, ours, registry, result, handled);
+				}
+				needsNetworking |= mod == Upstream.GCAPI;
+			} catch (IOException ex) {
+				log.warn("RetroConvert: could not install " + mod.artifact, ex);
+			}
 		}
 	}
 
-	private static byte[] download(String url) throws IOException {
-		java.net.HttpURLConnection connection =
-				(java.net.HttpURLConnection) new java.net.URL(url).openConnection();
-		connection.setConnectTimeout(10_000);
-		connection.setReadTimeout(60_000);
-		connection.setRequestProperty("User-Agent", "RetroConvert");
+	private void collectManaged(Path jar, Registry registry, Map<Upstream.Mod, List<Installed>> found)
+			throws IOException {
+		if (jar.getFileName().toString().toLowerCase(java.util.Locale.ROOT).contains("retroconvert")) {
+			return;
+		}
+		Upstream.Mod mod;
+		java.util.zip.ZipFile zip = new java.util.zip.ZipFile(jar.toFile());
 		try {
-			int code = connection.getResponseCode();
-			if (code != 200) {
-				throw new IOException("HTTP " + code + " for " + url);
-			}
-			java.io.InputStream in = connection.getInputStream();
-			try {
-				java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(1 << 20);
-				byte[] buffer = new byte[16384];
-				int read;
-				while ((read = in.read(buffer)) > 0) {
-					out.write(buffer, 0, read);
-				}
-				return out.toByteArray();
-			} finally {
-				in.close();
-			}
+			java.util.zip.ZipEntry json = zip.getEntry("fabric.mod.json");
+			mod = json == null ? null : Upstream.mod(modId(Downloader.readAll(zip.getInputStream(json))));
 		} finally {
-			connection.disconnect();
+			zip.close();
+		}
+		if (mod == null) {
+			return;
+		}
+		Installed installed = new Installed();
+		installed.path = jar;
+		installed.bytes = Files.readAllBytes(jar);
+		installed.hash = Registry.sha256(installed.bytes);
+		Map<String, byte[]> entries = JarConverter.readEntries(new java.io.ByteArrayInputStream(installed.bytes));
+		installed.babric = JarConverter.detect(entries) == JarConverter.Kind.BABRIC;
+		byte[] marker = entries.get(Upstream.MARKER);
+		installed.marker = marker == null ? null : new String(marker, java.nio.charset.StandardCharsets.UTF_8);
+		Registry.Entry known = registry.get(installed.hash);
+		installed.ours = installed.babric || installed.marker != null || known != null
+				&& (Registry.STATUS_OUTPUT.equals(known.status) || Registry.STATUS_OFFICIAL.equals(known.status));
+		if (!found.containsKey(mod)) {
+			found.put(mod, new ArrayList<Installed>());
+		}
+		found.get(mod).add(installed);
+	}
+
+	private void archive(Installed jar, Registry registry, Result result, java.util.Set<Path> handled, String why) {
+		String name = jar.path.getFileName().toString();
+		registry.put(jar.hash, new Registry.Entry(name, Registry.STATUS_REPLACED, null, System.currentTimeMillis()));
+		String label = name + " (" + why + ")";
+		result.converted++;
+		result.convertedNames.add(label);
+		handled.add(jar.path);
+		planned.add(new Planned(jar.path, uniqueTarget(backupDir, name), null, null, new String[] { jar.hash }, label));
+	}
+
+	/** puts {@code build} where the jars in {@code replaced} were (or just adds it) */
+	private void install(Upstream.Mod mod, Upstream.Build build, List<Installed> replaced, Registry registry,
+			Result result, java.util.Set<Path> handled) throws IOException {
+		String name = Upstream.outputName(mod, build.version);
+		Path outPath = modsDir.resolve(name);
+		boolean replacingItself = false;
+		for (Installed jar : replaced) {
+			replacingItself |= jar.path.equals(outPath);
+		}
+		if (!replacingItself) {
+			outPath = uniqueTarget(modsDir, name);
+		}
+		Path tmpPath = modsDir.resolve(outPath.getFileName() + ".retroconvert.tmp");
+		Files.write(tmpPath, build.jar);
+
+		long now = System.currentTimeMillis();
+		String outHash = Registry.sha256(build.jar);
+		registry.put(outHash, new Registry.Entry(outPath.getFileName().toString(), Registry.STATUS_OUTPUT,
+				Upstream.key(mod, build.version), now));
+
+		// the jar occupying the target name moves out first
+		List<Installed> order = new ArrayList<Installed>(replaced);
+		for (int i = 0; i < order.size(); i++) {
+			if (order.get(i).path.equals(outPath)) {
+				order.add(0, order.remove(i));
+			}
+		}
+		if (order.isEmpty()) {
+			String label = name + " (installed)";
+			result.converted++;
+			result.convertedNames.add(label);
+			planned.add(new Planned(null, null, tmpPath, outPath, new String[] { outHash }, label));
+			return;
+		}
+		Installed first = order.remove(0);
+		String oldName = first.path.getFileName().toString();
+		registry.put(first.hash, new Registry.Entry(oldName, Registry.STATUS_REPLACED, name, now));
+		String label = oldName + " -> " + outPath.getFileName();
+		result.converted++;
+		result.convertedNames.add(label);
+		handled.add(first.path);
+		planned.add(new Planned(first.path, uniqueTarget(backupDir, oldName), tmpPath, outPath,
+				new String[] { first.hash, outHash }, label));
+		for (Installed jar : order) {
+			archive(jar, registry, result, handled, "superseded by " + outPath.getFileName());
 		}
 	}
 

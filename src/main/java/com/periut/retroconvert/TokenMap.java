@@ -34,6 +34,8 @@ public final class TokenMap {
 	public final Map<String, String> ownerMethods = new HashMap<String, String>();
 	/** key: owner + '\0' + name */
 	public final Map<String, String> ownerFields = new HashMap<String, String>();
+	/** babric child -> parent for the bundled libraries, so inherited members resolve */
+	public final Map<String, String> libraryParents = new HashMap<String, String>();
 	/**
 	 * Reverse only: every calamus token this map can translate, in both the
 	 * internal-name and bare spellings the residue scanner sees. A leftover token
@@ -161,6 +163,9 @@ public final class TokenMap {
 				} else if (parts[4].matches("m_\\d{8}")) {
 					map.ownerMethods.put(parts[1] + '\0' + parts[4] + '\0' + parts[3], parts[2]);
 				}
+				break;
+			case "H":
+				map.libraryParents.put(parts[1], parts[2]);
 				break;
 			case "F":
 				map.ownerFields.put(parts[1] + '\0' + (reverse ? parts[3] : parts[2]),

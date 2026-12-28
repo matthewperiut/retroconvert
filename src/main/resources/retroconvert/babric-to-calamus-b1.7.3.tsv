@@ -5924,3 +5924,29 @@ RM	net/minecraft/unmapped/C_93816630	compareTo	(Lnet/minecraft/unmapped/C_938166
 RM	net/minecraft/unmapped/C_94908875	compare	(Lnet/minecraft/unmapped/C_89105241;Lnet/minecraft/unmapped/C_89105241;)I	method_382
 RM	net/minecraft/unmapped/C_98888256	m_27822537	()Ljava/lang/String;	method_443
 RF	f_98282398	field_504
+H	argo/format/CompactJsonFormatter	argo/format/JsonFormatter
+H	argo/jdom/ChainedFunctor	argo/jdom/Functor
+H	argo/jdom/JsonArray	argo/jdom/JsonRootNode
+H	argo/jdom/JsonArrayNodeBuilder	argo/jdom/JsonNodeBuilder
+H	argo/jdom/JsonConstants	argo/jdom/JsonNode
+H	argo/jdom/JsonListenerToJdomAdapter	argo/saj/JsonListener
+H	argo/jdom/JsonListenerToJdomAdapter$1	argo/jdom/JsonListenerToJdomAdapter$NodeContainer
+H	argo/jdom/JsonListenerToJdomAdapter$2	argo/jdom/JsonListenerToJdomAdapter$NodeContainer
+H	argo/jdom/JsonListenerToJdomAdapter$3	argo/jdom/JsonListenerToJdomAdapter$NodeContainer
+H	argo/jdom/JsonNodeBuilders$1	argo/jdom/JsonNodeBuilder
+H	argo/jdom/JsonNodeBuilders$2	argo/jdom/JsonNodeBuilder
+H	argo/jdom/JsonNodeBuilders$3	argo/jdom/JsonNodeBuilder
+H	argo/jdom/JsonNodeSelectors$1	argo/jdom/LeafFunctor
+H	argo/jdom/JsonNodeSelectors$10	argo/jdom/LeafFunctor
+H	argo/jdom/JsonNodeSelectors$12	argo/jdom/LeafFunctor
+H	argo/jdom/JsonNodeSelectors$13	argo/jdom/LeafFunctor
+H	argo/jdom/JsonNodeSelectors$8	argo/jdom/LeafFunctor
+H	argo/jdom/JsonNumberNode	argo/jdom/JsonNode
+H	argo/jdom/JsonNumberNodeBuilder	argo/jdom/JsonNodeBuilder
+H	argo/jdom/JsonObject	argo/jdom/JsonRootNode
+H	argo/jdom/JsonObjectNodeBuilder	argo/jdom/JsonNodeBuilder
+H	argo/jdom/JsonRootNode	argo/jdom/JsonNode
+H	argo/jdom/JsonStringNode	argo/jdom/JsonNode
+H	argo/jdom/JsonStringNodeBuilder	argo/jdom/JsonNodeBuilder
+H	argo/jdom/LeafFunctor	argo/jdom/Functor
+H	argo/saj/PositionTrackingPushbackReader	argo/saj/ThingWithPosition

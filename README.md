@@ -56,23 +56,42 @@ with ASM, which fabric loader already provides at runtime.
 Mods that already migrated to ornithe APIs (StationAPI, etc.) keep working —
 references to non-minecraft mod classes are untouched.
 
-## Official-build replacements
+## StationAPI and GCAPI: converted from the latest Babric release
 
-A few mods changed too much between the toolchains for a bytecode rewrite to
-be enough. For those, the babric jar is archived and the official Ornithe
-build is downloaded instead (only when the jar is actually detected as babric
-— already-ported copies are never touched, and if the official build is
-already installed the babric duplicate is just archived):
+When a `stationapi` or `gcapi3` mod is in `mods/`, RetroConvert keeps it at the
+newest Babric release, converted here. Nothing prebuilt for Ornithe is
+downloaded.
 
-| detected babric jar | replaced with |
-|---|---|
-| `StationAPI-2.0.0-alpha.*` (> 10 MiB) | `StationAPI-2.0.0-alpha.6.2+gen2.jar` |
-| `GlassConfigAPI-3.*` (> 2.5 MiB) | `GlassConfigAPI-3.3.0+gen2.jar` |
+- **Source:** `https://maven.glass-launcher.net/releases`. Each jar is checked
+  against the maven's `.sha512`. GCAPI needs Glass Networking
+  (`glassnetworking`), which is installed the same way.
+- **Libraries:** Guava 33.5.0, failureaccess 1.0.3 and commons-lang3 3.17.0 are
+  nested into mods that use them (Ornithe ships much older ones). They come from
+  Maven Central, checked against hashes pinned in `Upstream.java`.
+- **Check before install:** every class, member, mixin target and injection
+  point of the converted jar is resolved against the game. A release that does
+  not fit is skipped; `config/retroconvert/upstream/*.rejected.txt` lists every
+  name that failed, and the last working version stays. Delete that file to
+  retry.
+- **Offline:** everything is cached in `config/retroconvert/upstream/`. The
+  first download is about 40 MB and the Glass maven can be slow (minutes);
+  progress is logged.
+- A newer jar is never downgraded, and a hand-built Ornithe jar you added
+  yourself is left alone.
 
-If the download fails (offline), bytecode conversion runs as the fallback —
-and when the official build becomes reachable again (or a replacement rule
-ships after a mod was already bytecode-converted), the old conversion output
-is automatically upgraded to the official build on the next launch.
+Clients and servers update independently, so after a new upstream release the
+two can differ until both have launched with network access.
+
+Not reproduced from the 1.0.x prebuilt port: its STARAC/LWJGL3 early loading
+screen support for StationAPI.
+
+The bundled game index (`game-b1.7.3.jar`, names and signatures only) has no
+method bodies, so at launch `@At` points inside game methods are not checked.
+To check them too, and the current and previous real releases:
+
+```sh
+./gradlew test -PupstreamTests -PgameJar=/path/to/merged-calamus-gen2.jar
+```
 
 ## Java agent mode (fully invisible, even on the first launch)
 

@@ -15,6 +15,7 @@ Outputs a compact TSV token map consumed by the RetroConvert runtime remapper:
   f  <field_N>          <calamusName>
   M  <babricOwner> <name> <desc> <calamusName>   (owner-aware oddballs)
   F  <babricOwner> <name> <calamusName>          (owner-aware oddballs)
+  H  <babricClass> <babricParent>                (so M/F rows are found through subclasses)
 
 Reverse (calamus -> babric) is a bijection EXCEPT where calamus merged several
 babric tokens into one. For those we emit owner-aware reverse rows so the
@@ -254,6 +255,39 @@ for target, recs in f_target_recs.items():
         chosen = client[-1] if client else recs[-1][0]
         rev_fields.append((target, chosen))
 
+# ---------- library hierarchy ----------
+# Owner-aware rows sit on the declaring class only, but babric bytecode names the
+# call's static owner, often a subclass (JsonRootNode.getFields()). Neither mapping
+# source records inheritance, and b1.7.3 never changes, so it is listed here.
+LIBRARY_PARENTS = """
+argo/format/CompactJsonFormatter argo/format/JsonFormatter
+argo/jdom/ChainedFunctor argo/jdom/Functor
+argo/jdom/JsonArray argo/jdom/JsonRootNode
+argo/jdom/JsonArrayNodeBuilder argo/jdom/JsonNodeBuilder
+argo/jdom/JsonConstants argo/jdom/JsonNode
+argo/jdom/JsonListenerToJdomAdapter argo/saj/JsonListener
+argo/jdom/JsonListenerToJdomAdapter$1 argo/jdom/JsonListenerToJdomAdapter$NodeContainer
+argo/jdom/JsonListenerToJdomAdapter$2 argo/jdom/JsonListenerToJdomAdapter$NodeContainer
+argo/jdom/JsonListenerToJdomAdapter$3 argo/jdom/JsonListenerToJdomAdapter$NodeContainer
+argo/jdom/JsonNodeBuilders$1 argo/jdom/JsonNodeBuilder
+argo/jdom/JsonNodeBuilders$2 argo/jdom/JsonNodeBuilder
+argo/jdom/JsonNodeBuilders$3 argo/jdom/JsonNodeBuilder
+argo/jdom/JsonNodeSelectors$1 argo/jdom/LeafFunctor
+argo/jdom/JsonNodeSelectors$10 argo/jdom/LeafFunctor
+argo/jdom/JsonNodeSelectors$12 argo/jdom/LeafFunctor
+argo/jdom/JsonNodeSelectors$13 argo/jdom/LeafFunctor
+argo/jdom/JsonNodeSelectors$8 argo/jdom/LeafFunctor
+argo/jdom/JsonNumberNode argo/jdom/JsonNode
+argo/jdom/JsonNumberNodeBuilder argo/jdom/JsonNodeBuilder
+argo/jdom/JsonObject argo/jdom/JsonRootNode
+argo/jdom/JsonObjectNodeBuilder argo/jdom/JsonNodeBuilder
+argo/jdom/JsonRootNode argo/jdom/JsonNode
+argo/jdom/JsonStringNode argo/jdom/JsonNode
+argo/jdom/JsonStringNodeBuilder argo/jdom/JsonNodeBuilder
+argo/jdom/LeafFunctor argo/jdom/Functor
+argo/saj/PositionTrackingPushbackReader argo/saj/ThingWithPosition
+""".split()
+
 # ---------- write output ----------
 with open(OUT, "w") as f:
     f.write("# babric intermediary -> calamus gen2 intermediary (b1.7.3)\n")
@@ -271,6 +305,8 @@ with open(OUT, "w") as f:
         f.write(f"RM\t{c_owner}\t{c_name}\t{c_desc}\t{token}\n")
     for c_name, token in sorted(rev_fields):
         f.write(f"RF\t{c_name}\t{token}\n")
+    for child, parent in zip(LIBRARY_PARENTS[::2], LIBRARY_PARENTS[1::2]):
+        f.write(f"H\t{child}\t{parent}\n")
 
 print(f"classes mapped:     {len(class_map)}")
 print(f"method tokens:      {len(method_map)}")

@@ -42,8 +42,27 @@ dependencies {
 	// ASM is provided by fabric-loader at runtime; only needed at compile time.
 	compileOnly "org.ow2.asm:asm:9.6"
 	compileOnly "org.ow2.asm:asm-commons:9.6"
+	compileOnly "org.ow2.asm:asm-tree:9.6"
 
 	converterTools "org.ow2.asm:asm-commons:9.6"
+	converterTools "org.ow2.asm:asm-tree:9.6"
+
+	testImplementation "org.ow2.asm:asm-commons:9.6"
+	testImplementation "org.ow2.asm:asm-tree:9.6"
+	testImplementation "org.junit.jupiter:junit-jupiter:5.11.4"
+	testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+}
+
+tasks.named('test', Test) {
+	useJUnitPlatform()
+	// -PupstreamTests also checks the real releases (needs the network); -PgameJar=... see RealUpstreamTest
+	systemProperty 'retroconvert.upstreamTests', project.hasProperty('upstreamTests')
+	if (project.hasProperty('gameJar')) {
+		systemProperty 'retroconvert.gameJar', project.property('gameJar')
+	}
+	testLogging {
+		showStandardStreams = project.hasProperty('upstreamTests')
+	}
 }
 
 // Run the converter headlessly against a mods folder, outside the game:

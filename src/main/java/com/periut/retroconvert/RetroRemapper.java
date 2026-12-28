@@ -96,7 +96,8 @@ public final class RetroRemapper extends Remapper {
 				}
 			}
 		}
-		return null;
+		String parent = map.libraryParents.get(owner);
+		return parent == null ? null : findOwnerMethod(parent, name, descriptor);
 	}
 
 	private String findOwnerField(String owner, String name) {
@@ -108,6 +109,7 @@ public final class RetroRemapper extends Remapper {
 		if (meta != null && meta.superName != null) {
 			return findOwnerField(meta.superName, name);
 		}
-		return null;
+		String parent = map.libraryParents.get(owner);
+		return parent == null ? null : findOwnerField(parent, name);
 	}
 }

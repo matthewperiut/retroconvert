@@ -20,7 +20,7 @@ public final class Registry {
 	public static final String STATUS_CONVERTED = "converted";
 	public static final String STATUS_REPLACED = "replaced-with-official-build";
 	public static final String STATUS_OUTPUT = "converted-output";
-	/** a downloaded official build — distinct from STATUS_OUTPUT so it is never "upgraded" onto itself */
+	/** a port downloaded by RetroConvert 1.0.x; replaced by an upstream conversion when next seen */
 	public static final String STATUS_OFFICIAL = "official-build";
 	public static final String STATUS_ORNITHE = "ornithe";
 	public static final String STATUS_NEUTRAL = "no-minecraft-refs";
